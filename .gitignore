@@ -1,0 +1,9 @@
+# Environment variables
+.env
+
+# gradio temp files
+.gradio
+
+# Json data
+*.json
+chat_history.json
