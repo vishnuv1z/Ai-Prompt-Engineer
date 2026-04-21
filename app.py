@@ -223,10 +223,17 @@ custom_css = """
     height: 60px !important;
 }
 
-/* Upload Button Custom Dimensions */
+/* Upload Button Custom Dimensions and Clean UI */
 #custom-upload-btn {
     width: 128px !important;
     height: 92px !important;
+}
+
+/* Hide the inner Drop Image Here text to prevent overlap */
+#custom-upload-btn .upload-container span,
+#custom-upload-btn .upload-text,
+#custom-upload-btn .text-gray-500 {
+    display: none !important;
 }
 
 /* Force vertical stacking layout */
@@ -302,11 +309,12 @@ with gr.Blocks() as demo:
                 send_btn = gr.Button("⬆ Send", variant="primary", scale=1, elem_id="custom-send-btn")
                 
             with gr.Row():
-                image_input = gr.UploadButton(
-                    "Upload\nImage", 
-                    file_types=["image"], 
+                image_input = gr.Image(
+                    type="filepath", 
+                    label="Upload", 
                     scale=0,
-                    elem_id="custom-upload-btn"
+                    elem_id="custom-upload-btn",
+                    show_label=False
                 )
                 mode = gr.Radio(
                     ["concise", "detailed", "creative"],
