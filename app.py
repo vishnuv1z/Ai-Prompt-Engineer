@@ -4,6 +4,8 @@ from groq import Groq
 import json
 import uuid
 from dotenv import load_dotenv
+import base64
+import mimetypes
 
 def load_chat_history_from_json(filename="chat_history.json"):
     if not os.path.exists(filename):
@@ -125,21 +127,58 @@ def generate_prompt(user_input, history, session_id, mode, prompt_type, image_pa
         if not clean_input and not safe_image_name:
             clean_input = "Can you help me?"
 
-        # COMBINED IMAGE + TEXT SUPPORT
-        if safe_image_name and clean_input:
-            content = f"User uploaded an image: {safe_image_name}\n\nUser instruction:\n{clean_input}\n\nGenerate a detailed AI prompt based on both."
-        elif safe_image_name:
-            content = f"User uploaded an image: {safe_image_name}\n\nGenerate a detailed AI prompt describing this image."
-        else:
-            content = clean_input
-
-        # Always text model (Groq limitation)
-        messages.append({
-            "role": "user",
-            "content": content
-        })
-
+        # Default text model
         model = "llama-3.3-70b-versatile"
+        
+        if image_path:
+            actual_image_path = None
+            if isinstance(image_path, dict):
+                actual_image_path = image_path.get("path")
+            elif hasattr(image_path, "path"):
+                actual_image_path = image_path.path
+            else:
+                actual_image_path = str(image_path)
+            
+            if actual_image_path and os.path.exists(actual_image_path):
+                # Encode image to base64
+                with open(actual_image_path, "rb") as image_file:
+                    base64_image = base64.b64encode(image_file.read()).decode('utf-8')
+                    
+                mime_type, _ = mimetypes.guess_type(actual_image_path)
+                if not mime_type:
+                    mime_type = "image/jpeg"
+                
+                # Setup content array for vision model
+                content = []
+                if clean_input:
+                    content.append({"type": "text", "text": f"User instruction:\n{clean_input}\n\nGenerate a detailed AI prompt based on the image and instruction."})
+                else:
+                    content.append({"type": "text", "text": "Generate a detailed AI prompt describing this image."})
+                
+                content.append({
+                    "type": "image_url",
+                    "image_url": {
+                        "url": f"data:{mime_type};base64,{base64_image}"
+                    }
+                })
+                
+                messages.append({
+                    "role": "user",
+                    "content": content
+                })
+                
+                # Switch to Llama 4 Scout multimodal model
+                model = "meta-llama/llama-4-scout-17b-16e-instruct"
+            else:
+                messages.append({
+                    "role": "user",
+                    "content": clean_input
+                })
+        else:
+            messages.append({
+                "role": "user",
+                "content": clean_input
+            })
 
         response = client.chat.completions.create(
             messages=messages,
@@ -306,7 +345,7 @@ with gr.Blocks() as demo:
                     scale=4, 
                     show_label=False
                 )
-                send_btn = gr.Button("⬆ Send", variant="primary", scale=1, elem_id="custom-send-btn")
+                send_btn = gr.Button("Send ➤", variant="primary", scale=1, elem_id="custom-send-btn")
                 
             with gr.Row():
                 image_input = gr.Image(
