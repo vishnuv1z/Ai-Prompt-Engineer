@@ -42,7 +42,7 @@ def save_chat_history(session_id, history, filename="chat_history.json"):
                 else:
                     t = str(content)
                     
-                t = t.replace("🖼️ Image uploaded\n", "").replace("📝 ", "").strip()
+                t = t.replace("🖼️ Image uploaded\n", "").strip()
                 if t:
                     title = t[:30] + ("..." if len(t) > 30 else "")
                 break
@@ -125,7 +125,7 @@ def generate_prompt(user_input, history, session_id, mode, prompt_type, image_pa
         if not clean_input and not safe_image_name:
             clean_input = "Can you help me?"
 
-        # ✅ COMBINED IMAGE + TEXT SUPPORT
+        # COMBINED IMAGE + TEXT SUPPORT
         if safe_image_name and clean_input:
             content = f"User uploaded an image: {safe_image_name}\n\nUser instruction:\n{clean_input}\n\nGenerate a detailed AI prompt based on both."
         elif safe_image_name:
@@ -149,12 +149,12 @@ def generate_prompt(user_input, history, session_id, mode, prompt_type, image_pa
 
         reply = response.choices[0].message.content
 
-        # ✅ Display both inputs nicely
+        # Display both inputs nicely
         display_input = ""
         if safe_image_name:
             display_input += "🖼️ Image uploaded\n"
         if clean_input:
-            display_input += f"📝 {clean_input}"
+            display_input += clean_input
 
         history.append({
             "role": "user",
@@ -170,7 +170,6 @@ def generate_prompt(user_input, history, session_id, mode, prompt_type, image_pa
     except Exception as e:
         error = "Limit reached. Try later." if "limit" in str(e).lower() else str(e)
 
-        # ✅ FIXED format
         history.append({"role": "assistant", "content": error})
         save_chat_history(session_id, history)
 
@@ -218,6 +217,18 @@ def start_new_chat():
 
 # ---------------- UI ----------------
 custom_css = """
+/* Send Button Custom Dimensions */
+#custom-send-btn {
+    width: 150px !important;
+    height: 60px !important;
+}
+
+/* Upload Button Custom Dimensions */
+#custom-upload-btn {
+    width: 128px !important;
+    height: 92px !important;
+}
+
 /* Force vertical stacking layout */
 .session-radio fieldset {
     display: flex !important;
@@ -264,7 +275,7 @@ with gr.Blocks() as demo:
     current_session = gr.State(None)
 
     # Header Row
-    gr.Markdown("# 🚀 PromptCraft AI\nTurn messy ideas into powerful AI prompts")
+    gr.Markdown("# PromptCraft AI\nTurn messy ideas into structured AI prompts")
 
     with gr.Row(equal_height=True):
         # Left Panel (Saved History Cards)
@@ -280,7 +291,7 @@ with gr.Blocks() as demo:
 
         # Right Panel (Main Chat Interface)
         with gr.Column(scale=3):
-            chatbot = gr.Chatbot(height=420)
+            chatbot = gr.Chatbot(height=420, show_label=False)
 
             with gr.Row():
                 user_input = gr.Textbox(
@@ -288,15 +299,14 @@ with gr.Blocks() as demo:
                     scale=4, 
                     show_label=False
                 )
-                send_btn = gr.Button("⬆️", variant="primary", scale=1)
+                send_btn = gr.Button("⬆ Send", variant="primary", scale=1, elem_id="custom-send-btn")
                 
             with gr.Row():
-                image_input = gr.Image(
-                    type="filepath", 
-                    label="Upload Image", 
-                    scale=0, 
-                    width=128, 
-                    height=128
+                image_input = gr.UploadButton(
+                    "Upload\nImage", 
+                    file_types=["image"], 
+                    scale=0,
+                    elem_id="custom-upload-btn"
                 )
                 mode = gr.Radio(
                     ["concise", "detailed", "creative"],
@@ -312,8 +322,8 @@ with gr.Blocks() as demo:
                 )
 
             with gr.Row():
-                clear_btn = gr.Button("🗑️ Delete Current Chat", variant="secondary")
-                new_chat_btn = gr.Button("🆕 Start New Chat", variant="primary")
+                clear_btn = gr.Button("Delete Chat", variant="stop")
+                new_chat_btn = gr.Button("Start New Chat", variant="primary")
 
     # -------- CONNECTIONS --------
     
