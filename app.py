@@ -7,7 +7,11 @@ from dotenv import load_dotenv
 import base64
 import mimetypes
 
+# Auto-detect environment: HF Spaces sets SPACE_ID automatically
+IS_HF_SPACE = bool(os.getenv("SPACE_ID"))
+
 def load_chat_history_from_json(filename="chat_history.json"):
+    "Load chat history from local JSON file (used only when running locally)."
     if not os.path.exists(filename):
         return {}
     try:
@@ -28,36 +32,38 @@ def load_chat_history_from_json(filename="chat_history.json"):
     except Exception:
         return {}
 
-def save_chat_history(session_id, history, filename="chat_history.json"):
-    data = load_chat_history_from_json(filename)
-    
-    title = f"Session {session_id[:8]}" 
+def _generate_title(history):
+    """Extract a title from the first user message in the history."""
     if history:
         for msg in history:
             if msg.get("role") == "user":
                 content = msg.get("content", "")
-                
-                # Gradio 6 multimodal format (list of dicts)
                 if isinstance(content, list):
                     text_parts = [item.get("text", "") for item in content if isinstance(item, dict) and item.get("type") == "text"]
                     t = " ".join(text_parts)
                 else:
                     t = str(content)
-                    
                 t = t.replace("🖼️ Image uploaded\n", "").strip()
                 if t:
-                    title = t[:30] + ("..." if len(t) > 30 else "")
+                    return t[:30] + ("..." if len(t) > 30 else "")
                 break
-                
-    data[session_id] = {
+    return None
+
+def save_chat_history(sessions_store, session_id, history):
+    """Save chat history to in-memory state, and also to file if running locally."""
+    title = _generate_title(history) or f"Session {session_id[:8]}"
+    
+    sessions_store[session_id] = {
         "title": title,
         "history": history
     }
     
-    with open(filename, "w", encoding="utf-8") as f:
-        json.dump(data, f, indent=4, ensure_ascii=False)
-        
-    return filename
+    # Only write to file when running locally
+    if not IS_HF_SPACE:
+        with open("chat_history.json", "w", encoding="utf-8") as f:
+            json.dump(sessions_store, f, indent=4, ensure_ascii=False)
+    
+    return sessions_store
 
 # Load API key
 load_dotenv()
@@ -104,8 +110,9 @@ Rules:
 
 
 # ---------------- MAIN FUNCTION ----------------
-def generate_prompt(user_input, history, session_id, mode, prompt_type, image_path):
+def generate_prompt(user_input, history, session_id, mode, prompt_type, image_path, sessions_store):
     history = history or []
+    sessions_store = sessions_store or {}
     if not session_id:
         session_id = str(uuid.uuid4())
         
@@ -202,51 +209,56 @@ def generate_prompt(user_input, history, session_id, mode, prompt_type, image_pa
         })
         history.append({"role": "assistant", "content": reply})
 
-        save_chat_history(session_id, history)
+        sessions_store = save_chat_history(sessions_store, session_id, history)
 
-        return history, "", None, session_id, None
+        return history, "", None, session_id, None, sessions_store
 
     except Exception as e:
         error = "Limit reached. Try later." if "limit" in str(e).lower() else str(e)
 
         history.append({"role": "assistant", "content": error})
-        save_chat_history(session_id, history)
+        sessions_store = save_chat_history(sessions_store, session_id, history)
 
-        return history, "", None, session_id, None
+        return history, "", None, session_id, None, sessions_store
 
 
 # ---------------- SESSION MANAGEMENT ----------------
-def get_session_choices():
-    data = load_chat_history_from_json()
+def get_session_choices(sessions_store):
+    """Get sidebar choices from in-memory state."""
+    sessions_store = sessions_store or {}
     choices = []
     # reverse order so newest is at the top
-    for k, v in list(data.items())[::-1]:
+    for k, v in list(sessions_store.items())[::-1]:
         if v["title"] != "Legacy Chats":
             choices.append((v["title"], k))
     return choices
 
-def load_session_to_main(session_id):
+def load_session_to_main(session_id, sessions_store):
+    """Load a session from in-memory state into the chatbot."""
+    sessions_store = sessions_store or {}
     if not session_id:
         return [], None, None
         
-    data = load_chat_history_from_json()
-    if session_id in data:
-        return data[session_id].get("history", []), session_id, gr.update()
+    if session_id in sessions_store:
+        return sessions_store[session_id].get("history", []), session_id, gr.update()
     
     return [], session_id, gr.update()
 
-def delete_session(session_id):
+def delete_session(session_id, sessions_store):
+    """Delete a session from in-memory state (and local file if running locally)."""
+    sessions_store = sessions_store or {}
     if not session_id:
-        return gr.update(choices=get_session_choices(), value=None), [], None
+        return gr.update(choices=get_session_choices(sessions_store), value=None), [], None, sessions_store
     
-    data = load_chat_history_from_json()
-    if session_id in data:
-        del data[session_id]
-        with open("chat_history.json", "w", encoding="utf-8") as f:
-            json.dump(data, f, indent=4, ensure_ascii=False)
+    if session_id in sessions_store:
+        del sessions_store[session_id]
+        # Only write to file when running locally
+        if not IS_HF_SPACE:
+            with open("chat_history.json", "w", encoding="utf-8") as f:
+                json.dump(sessions_store, f, indent=4, ensure_ascii=False)
             
     # After deleting, wipe the screen and token
-    return gr.update(choices=get_session_choices(), value=None), [], None
+    return gr.update(choices=get_session_choices(sessions_store), value=None), [], None, sessions_store
 
 
 # ---------------- CLEAR ACTIVE ----------------
@@ -319,16 +331,19 @@ with gr.Blocks() as demo:
 
     # Global State
     current_session = gr.State(None)
+    # Per-user in-memory session store (private to each browser tab)
+    # On local, also initialized from file so existing history is loaded
+    sessions_store = gr.State(load_chat_history_from_json() if not IS_HF_SPACE else {})
 
     # Header Row
-    gr.Markdown("# PromptCraft AI\nTurn messy ideas into structured AI prompts")
+    gr.Markdown("# AI Prompt Engineer\nTurn messy ideas into structured AI prompts")
 
     with gr.Row(equal_height=True):
         # Left Panel (Saved History Cards)
         with gr.Column(scale=1, variant="panel", elem_classes="stretch"):
             gr.Markdown("### Chats History")
             session_list = gr.Radio(
-                choices=get_session_choices(),
+                choices=[],
                 label="",
                 show_label=False,
                 elem_classes="session-radio",
@@ -374,35 +389,41 @@ with gr.Blocks() as demo:
 
     # -------- CONNECTIONS --------
     
+    # On page load, populate the sidebar from the user's state
+    def on_page_load(store):
+        return gr.update(choices=get_session_choices(store), value=None)
+    
+    demo.load(on_page_load, inputs=[sessions_store], outputs=[session_list])
+
     # Selecting a row loads it into the primary chatbot to continue
     session_list.change(
         load_session_to_main,
-        inputs=[session_list],
+        inputs=[session_list, sessions_store],
         outputs=[chatbot, current_session, user_input]
     )
     
-    # Sending messages updates the session history file and the session list GUI automatically
-    def generate_wrapper(user_input, history, session_id, mode, prompt_type, image_path):
-        h, ui, img, sid, _ = generate_prompt(user_input, history, session_id, mode, prompt_type, image_path)
-        return h, ui, img, sid, gr.update(choices=get_session_choices(), value=sid)
+    # Sending messages updates the session state and the session list GUI
+    def generate_wrapper(user_input, history, session_id, mode, prompt_type, image_path, store):
+        h, ui, img, sid, _, store = generate_prompt(user_input, history, session_id, mode, prompt_type, image_path, store)
+        return h, ui, img, sid, gr.update(choices=get_session_choices(store), value=sid), store
 
     send_btn.click(
         generate_wrapper,
-        inputs=[user_input, chatbot, current_session, mode, prompt_type, image_input],
-        outputs=[chatbot, user_input, image_input, current_session, session_list]
+        inputs=[user_input, chatbot, current_session, mode, prompt_type, image_input, sessions_store],
+        outputs=[chatbot, user_input, image_input, current_session, session_list, sessions_store]
     )
 
     user_input.submit(
         generate_wrapper,
-        inputs=[user_input, chatbot, current_session, mode, prompt_type, image_input],
-        outputs=[chatbot, user_input, image_input, current_session, session_list]
+        inputs=[user_input, chatbot, current_session, mode, prompt_type, image_input, sessions_store],
+        outputs=[chatbot, user_input, image_input, current_session, session_list, sessions_store]
     )
 
     # Deleting the currently viewed active session entirely
     clear_btn.click(
         delete_session,
-        inputs=[current_session],
-        outputs=[session_list, chatbot, current_session]
+        inputs=[current_session, sessions_store],
+        outputs=[session_list, chatbot, current_session, sessions_store]
     )
 
     # Clearing the screen entirely to write a brand new chat

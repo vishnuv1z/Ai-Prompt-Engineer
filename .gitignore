@@ -7,3 +7,6 @@
 # Json data
 *.json
 chat_history.json
+
+# vscode
+.vscode
